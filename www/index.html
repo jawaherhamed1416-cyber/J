@@ -147,8 +147,11 @@ if(S.set.showTagline===undefined)S.set.showTagline=true;
 if(S.set.socialLinks===undefined)S.set.socialLinks='';
 if(S.set.showCouponBox===undefined)S.set.showCouponBox=false;
 S.coupons=S.coupons||[];
+S.reviews=S.reviews||[];
 const save=()=>{try{localStorage.setItem('tsr_db',JSON.stringify(S))}catch(e){toast('تعذّر الحفظ: المساحة ممتلئة. احذف صوراً أو خذ نسخة احتياطية','e')}if(window.cloudSave)window.cloudSave(S)};
 let me=null;try{me=S.users.find(u=>String(u.id)===String(sessionStorage.getItem('tsr_me')))||null}catch(e){}
+let myOrderIds=[];try{myOrderIds=JSON.parse(localStorage.getItem('tsr_my_orders')||'[]')||[]}catch(e){if(!Array.isArray(myOrderIds))myOrderIds=[];}
+const saveMyOrders=()=>{try{localStorage.setItem('tsr_my_orders',JSON.stringify(myOrderIds))}catch(e){}};
 const ui={v:'shop',q:'',cat:'',cart:[],disc:0,pay:'تحويل بنكي',deliveryMode:'pickup',shippingCompany:'',customShippingFee:'',range:'month',from:'',to:'',img:null,cname:'',cphone:'',cnote:'',receiptData:'',receiptName:''};
 const ADMIN_TABS=[['home','الرئيسية','⌂'],['orders','الطلبات','🔔'],['sell','بيع','◈'],['products','المنتجات','▤'],['books','الكراسات','📖'],['stock','الجرد','☰'],['buy','المشتريات','⇩'],['rep','التقارير','◔'],['set','الإعدادات','⚙']];
 const SHOP_TABS=[['shop','المتجر','❖'],['sbooks','كراريس مجانية','◫'],['scart','السلة','❏'],['sorders','طلباتي','☰']];
@@ -179,7 +182,13 @@ window.enablePushAlerts=async function(){
 const ROLES={owner:'مالك',cashier:'كاشير',keeper:'أمين مخزن'};
 const logo=()=>S.set.logo||'icon-192.png';
 const P=id=>S.products.find(p=>String(p.id)===String(id));
-const waNum=()=>((S.set.phone||WA_PHONE).replace(/\D/g,''))||WA_PHONE;
+const waNum=()=>{
+  let d=String(S.set.phone||WA_PHONE).replace(/\D/g,'');
+  if(!d)return WA_PHONE;
+  if(d.startsWith('00'))d=d.slice(2);
+  if(d.length===10&&d.startsWith('0'))d='966'+d.slice(1);
+  return d;
+};
 function waUrl(txt){return `https://wa.me/${waNum()}?text=${encodeURIComponent(txt)}`}
 function openWa(txt){const u=waUrl(txt);const w=window.open(u,'_blank');if(!w){const a=document.createElement('a');a.href=u;a.target='_blank';a.rel='noopener noreferrer';document.body.appendChild(a);a.click();a.remove()}return false}
 function toast(t,k){const e=$('#toast');if(!e)return;e.textContent=t;e.style.background=k==='e'?'#b3261e':'#2e7d4f';e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2600)}
@@ -437,14 +446,77 @@ window.deleteCouponItem=function(idx){
   A.openCouponsModal();
   toast('تم حذف الكود');
 };
+
+function prodReviewsHtml(pid){
+  const safePid=esc(String(pid));
+  const pubRevs=getProdApprovedReviews(pid);
+  const stars=n=>'★'.repeat(Math.min(5,Math.max(1,+n||5)))+'☆'.repeat(Math.max(0,5-Math.min(5,Math.max(1,+n||5))));
+  const listHtml=pubRevs.length
+    ?pubRevs.map(r=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><b class="sp" style="font-size:14px">${esc(r.name||'عميل')}</b><span style="color:var(--gold);font-size:13px">${stars(r.rating)}</span></div><div style="font-size:13px;margin-top:3px">${esc(r.comment||'')}</div></div>`).join('')
+    :'<div style="font-size:13px;color:var(--mut)">لا توجد تعليقات منشورة لهذا المنتج بعد.</div>';
+  return `<div class="card" style="margin-top:14px"><h3 style="font-size:17px;color:var(--gold)">آراء وتعليقات العملاء (${pubRevs.length})</h3><div style="margin-top:6px">${listHtml}</div><div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><b style="font-size:14px">أضف تعليقك على المنتج</b><div class="grid" style="margin-top:6px"><div><label style="margin-top:0">اسمك</label><input id="rev_name" placeholder="مثال: حامد"></div><div><label style="margin-top:0">التقييم</label><select id="rev_rate"><option value="5">★★★★★ (5)</option><option value="4">★★★★☆ (4)</option><option value="3">★★★☆☆ (3)</option><option value="2">★★☆☆☆ (2)</option><option value="1">★☆☆☆☆ (1)</option></select></div></div><label>تعليقك</label><textarea id="rev_txt" rows="2" placeholder="اكتب رأيك في جودة المنتج أو استخدامه..."></textarea><button type="button" class="btn g s" style="width:100%;margin-top:8px" onclick="submitProdReview(ui._detailPid)">إرسال التعليق</button><small id="rev_status_msg" style="color:var(--mut);display:block;margin-top:4px">يظهر التعليق للزوار بعد مراجعة واعتماد المالك.</small></div></div>`;
+}
+const getProdApprovedReviews=pid=>Array.isArray(S.reviews)?S.reviews.filter(r=>String(r.pid)===String(pid)&&r.approved===true).slice().reverse():[];
+window.submitProdReview=function(pid){
+  const p=P(pid);if(!p)return toast('تعذر العثور على المنتج','e');
+  const name=($('#rev_name')?.value||'').trim()||'عميل';
+  const rating=Math.min(5,Math.max(1,+($('#rev_rate')?.value)||5));
+  const comment=($('#rev_txt')?.value||'').trim();
+  if(!comment)return toast('اكتب تعليقك أولاً قبل الإرسال','e');
+  S.reviews=S.reviews||[];
+  S.reviews.push({
+    id:uid(),
+    pid:p.id,
+    pname:p.name,
+    name,
+    rating,
+    comment,
+    t:Date.now(),
+    approved:false
+  });
+  save();
+  const tx=$('#rev_txt');if(tx)tx.value='';
+  const noteBox=$('#rev_status_msg');
+  if(noteBox){noteBox.textContent='✓ تم إرسال تعليقك؛ سيظهر للزوار بمجرد اعتماد المالك.';noteBox.style.color='var(--ok)';noteBox.style.display='block';}
+  toast('تم إرسال تعليقك بنجاح؛ سيظهر للزوار بعد اعتماد المالك');
+};
+window.renderReviewsListHtml=function(){
+  S.reviews=S.reviews||[];
+  return S.reviews.slice().reverse().map(r=>{
+    const isVis=r.approved===true;
+    return `<div class="item" style="cursor:default;gap:6px;flex-wrap:wrap">
+      <span class="sp"><b>${esc(r.name||'عميل')}</b> <small class="badge">${esc(r.pname||'منتج')}</small> · <span style="color:var(--gold)">${'★'.repeat(+r.rating||5)}</span> <span class="badge" style="color:${isVis?'var(--ok)':'var(--mut)'};border-color:${isVis?'var(--ok)':'var(--line)'}">${isVis?'ظاهر للعملاء':'مخفي'}</span><br><span style="font-size:13px">${esc(r.comment||'')}</span></span>
+      <button type="button" class="btn ${isVis?'o':'g'} s" onclick="toggleReviewApproved('${esc(String(r.id))}')">${isVis?'إخفاء':'إظهار'}</button>
+      <button type="button" class="btn d s" onclick="deleteReviewItem('${esc(String(r.id))}')">حذف</button>
+    </div>`;
+  }).join('')||'<p style="color:var(--mut)">لا توجد تعليقات من العملاء بعد.</p>';
+};
+window.toggleReviewApproved=function(revId){
+  if(me?.role!=='owner')return toast('التحكم بالتعليقات متاح للمالك','e');
+  const r=(S.reviews||[]).find(x=>String(x.id)===String(revId));
+  if(!r)return;
+  r.approved=r.approved===true?false:true;
+  save();
+  const box=$('#rev_modal_rows');
+  if(box)box.innerHTML=renderReviewsListHtml();
+  else A.openReviewsModal();
+  toast(r.approved?'تم إظهار التعليق للعملاء':'تم إخفاء التعليق عن العملاء');
+};
+window.deleteReviewItem=function(revId){
+  if(me?.role!=='owner')return toast('التحكم بالتعليقات متاح للمالك','e');
+  S.reviews=(S.reviews||[]).filter(x=>String(x.id)!==String(revId));
+  save();
+  const box=$('#rev_modal_rows');
+  if(box)box.innerHTML=renderReviewsListHtml();
+  else A.openReviewsModal();
+  toast('تم حذف التعليق');
+};
+
 const isOutsideRegion=()=>{
   if(ui.v!=='scart')return false;
-  if(ui.deliveryMode==='outside')return true;
-  const loc=String(S?.set?.localCity||'').trim().toLowerCase();
-  const note=String(ui.cnote||'').trim().toLowerCase();
-  if(!loc||!note)return false;
-  return !note.includes(loc);
+  return ui.deliveryMode==='outside';
 };
+const isReceiptRequired=()=>ui.v==='scart'&&ui.deliveryMode==='outside'&&ui.pay==='تحويل بنكي';
 const getShippingFee=()=>{
   if(!isOutsideRegion())return 0;
   if(S?.set?.showShippingFee===false)return 0;
@@ -479,14 +551,16 @@ function cartTot(){
   return{sub,d,ship,tax,taxAbsorbed:0,totalDisc:d,total:netAfterDisc+tax+ship};
 }
 function scart(){
+if(ui.deliveryMode==='outside')ui.pay='تحويل بنكي';
 const t=cartTot();
 return `<div class="row" style="margin-bottom:8px"><h2 class="sp">سلة المشتريات</h2><button class="btn o s" data-a="backShop">← العودة للمتجر</button></div>
 ${ui.cart.length?ui.cart.map((c,i)=>{const p=P(c.id);if(!p)return'';const opts=prodOpts(p);const selBox=opts.length?`<div style="margin-top:4px"><select style="min-height:36px;padding:4px 8px;font-size:13px;width:auto;min-width:130px" onchange="changeCartOpt(${i},this.value)">${opts.map(o=>`<option value="${esc(o)}" ${(c.opt||opts[0])===o?'selected':''}>${esc(o)}</option>`).join('')}</select></div>`:'';return `<div class="item" style="cursor:default"><div class="sp"><b>${esc(p.name)}</b>${selBox}<small>${m(p.price)} للقطعة</small></div><button class="btn o s" data-a="qd" data-i="${i}">−</button><b style="min-width:26px;text-align:center">${c.q}</b><button class="btn o s" data-a="qu" data-i="${i}">+</button><b style="min-width:74px;text-align:end">${m(c.q*p.price)}</b></div>`}).join(''):'<p style="color:var(--mut)">السلة فارغة. أضف منتجات من صفحة المتجر.</p>'}
 <div class="card" style="margin:12px 0">
 <h3>بيانات الطلب</h3>
-<label>الاسم الكامل</label><input id="c_name" placeholder="مثال: أحمد" value="${esc(ui.cname)}" data-ch="cname">
-<label>رقم الجوال</label><input id="c_phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" value="${esc(ui.cphone)}" data-ch="cphone">
-<label>ملاحظات التوصيل / العنوان</label><textarea id="c_note" rows="2" placeholder="المدينة والحي أو أي ملاحظات" data-ch="cnote">${esc(ui.cnote)}</textarea>
+<small style="color:var(--mut);display:block;margin-top:2px">تعبئة الاسم ورقم الجوال والعنوان إلزامية لإتمام الطلب.</small>
+<label>الاسم الكامل <span style="color:var(--red)">*</span></label><input id="c_name" placeholder="مثال: أحمد" value="${esc(ui.cname)}" data-ch="cname" style="${ui.reqErr?.name?'border:2px solid var(--red);background:rgba(179,38,30,0.08)':''}"><small id="err_c_name" style="color:var(--red);display:${ui.reqErr?.name?'block':'none'};font-weight:700;margin-top:3px">هذا الحقل مطلوب — يرجى إدخال الاسم الكامل</small>
+<label>رقم الجوال <span style="color:var(--red)">*</span></label><input id="c_phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" value="${esc(ui.cphone)}" data-ch="cphone" style="${ui.reqErr?.phone?'border:2px solid var(--red);background:rgba(179,38,30,0.08)':''}"><small id="err_c_phone" style="color:var(--red);display:${ui.reqErr?.phone?'block':'none'};font-weight:700;margin-top:3px">هذا الحقل مطلوب — يرجى إدخال رقم الجوال</small>
+<label>العنوان / ملاحظات التوصيل <span style="color:var(--red)">*</span></label><textarea id="c_note" rows="2" placeholder="المدينة والحي أو أي ملاحظات" data-ch="cnote" style="${ui.reqErr?.note?'border:2px solid var(--red);background:rgba(179,38,30,0.08)':''}">${esc(ui.cnote)}</textarea><small id="err_c_note" style="color:var(--red);display:${ui.reqErr?.note?'block':'none'};font-weight:700;margin-top:3px">هذا الحقل مطلوب — يرجى إدخال العنوان أو ملاحظات التوصيل</small>
 <label>الاستلام والشحن</label>
 <select id="c_deliv_sel" data-ch="deliveryMode">
   <option value="pickup" ${ui.deliveryMode!=='outside'?'selected':''}>الاستلام من الموقع</option>
@@ -506,17 +580,22 @@ ${ui.deliveryMode==='pickup'?`<div class="card" style="margin-top:8px;border-col
 </div>`}
 
 <label>طريقة الدفع</label>
-<select id="c_pay_sel" data-ch="pay">
-  <option value="تحويل بنكي" ${ui.pay==='تحويل بنكي'?'selected':''}>تحويل بنكي</option>
-  <option value="الاستلام من الموقع" ${ui.pay!=='تحويل بنكي'?'selected':''}>الاستلام من الموقع</option>
-</select>
-${ui.pay==='تحويل بنكي'?`<div class="card" style="margin-top:8px;border-color:var(--gold);background:rgba(201,169,89,0.08)">
-  <b style="color:var(--gold);font-size:14px">💳 إرفاق إيصال التحويل البنكي (صورة أو PDF)</b>
-  <div style="font-size:13px;color:var(--mut);margin-top:4px">${esc(S.set.bankInfo||'ارفق صورة أو ملف PDF لإيصال التحويل حسب رغبتك، ويمكنك إرسال الطلب ومناقشة التفاصيل عبر واتساب.')}</div>
+${ui.deliveryMode==='outside'
+  ?`<select id="c_pay_sel" data-ch="pay">
+    <option value="تحويل بنكي" selected>تحويل بنكي</option>
+  </select>`
+  :`<select id="c_pay_sel" data-ch="pay">
+    <option value="تحويل بنكي" ${ui.pay==='تحويل بنكي'?'selected':''}>تحويل بنكي</option>
+    <option value="الاستلام من الموقع" ${ui.pay!=='تحويل بنكي'?'selected':''}>الاستلام من الموقع</option>
+  </select>`}
+${ui.pay==='تحويل بنكي'?`<div class="card" id="receipt_box" style="margin-top:8px;${isReceiptRequired()&&!ui.receiptData?'border:2px solid var(--red);background:rgba(179,38,30,0.08)':'border-color:var(--gold);background:rgba(201,169,89,0.08)'}">
+  <b style="color:${isReceiptRequired()?'var(--red)':'var(--gold)'};font-size:14px">💳 إرفاق إيصال التحويل البنكي (صورة أو PDF) ${isReceiptRequired()?'<span style="color:var(--red)">*</span>':''}</b>
+  <div style="font-size:13px;color:var(--mut);margin-top:4px">${esc(S.set.bankInfo||(isReceiptRequired()?'إرفاق صورة أو ملف PDF لإيصال التحويل إلزامي عند اختيار الشحن خارج منطقتك مع التحويل البنكي.':'ارفق صورة أو ملف PDF لإيصال التحويل حسب رغبتك، ويمكنك إرسال الطلب ومناقشة التفاصيل عبر واتساب.'))}</div>
   <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
     <button type="button" class="btn o s" data-a="pickReceipt">📎 إرفاق إيصال (صورة أو PDF)</button>
-    ${ui.receiptName?`<span class="badge" style="color:var(--ok);border-color:var(--ok)">✓ ${esc(ui.receiptName)}</span><button type="button" class="btn d s" data-a="clearReceipt">إزالة</button>`:`<span class="badge">صورة أو PDF (اختياري)</span>`}
+    ${ui.receiptName?`<span class="badge" style="color:var(--ok);border-color:var(--ok)">✓ ${esc(ui.receiptName)}</span><button type="button" class="btn d s" data-a="clearReceipt">إزالة</button>`:(isReceiptRequired()?`<span class="badge low">صورة أو PDF (إلزامي)</span>`:`<span class="badge">صورة أو PDF (اختياري)</span>`)}
   </div>
+  ${isReceiptRequired()&&!ui.receiptData?`<small id="err_receipt" style="color:var(--red);display:block;font-weight:700;margin-top:6px">يرجى إرفاق إيصال التحويل البنكي قبل إرسال الطلب للشحن خارج منطقتك</small>`:''}
   ${ui.receiptData&&ui.receiptData.startsWith('data:image/')?`<img src="${ui.receiptData}" alt="صورة الإيصال" style="width:100%;max-height:170px;object-fit:contain;border-radius:8px;background:var(--paper);border:1px solid var(--line);margin-top:8px">`:(ui.receiptData?`<div class="badge" style="margin-top:8px;color:var(--gold);border-color:var(--gold)">📄 ملف PDF مرفق: ${esc(ui.receiptName||'receipt.pdf')}</div>`:'')}
 </div>`:''}
 <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
@@ -583,8 +662,52 @@ function bform(b){
   </div>
   <div class="row" style="margin-top:14px"><button type="button" class="btn g sp" data-a="bsave" data-id="${b.id||''}">حفظ الكراسة</button>${b.id?`<button type="button" class="btn d" data-a="bdel" data-id="${b.id}">حذف</button>`:''}<button type="button" class="btn o" data-a="close">إغلاق</button></div>`;
 }
+window.trackOrderLookup=function(){
+  const raw=($('#track_q')?.value||'').trim();
+  ui.trackQuery=raw;
+  render();
+};
+function orderStatusBadge(st){
+  const s=st||'جديد';
+  if(s==='مكتمل')return `<span class="badge" style="color:var(--ok);border-color:var(--ok)">✓ مكتمل</span>`;
+  if(s==='قيد التجهيز')return `<span class="badge" style="color:var(--gold);border-color:var(--gold)">⏳ قيد التجهيز</span>`;
+  return `<span class="badge" style="color:var(--ok);border-color:var(--ok)">✓ تم الاستلام (${esc(s)})</span>`;
+}
 function sorders(){
-return `<div class="row" style="margin-bottom:8px"><h2 class="sp">الطلبات المسجلة</h2><button class="btn o s" data-a="backShop">← العودة للمتجر</button></div>${S.orders.length?S.orders.slice().reverse().map(o=>`<div class="card" style="margin-bottom:10px"><div class="row"><b class="sp">طلب #${o.no}</b><span class="badge">${esc(o.status||'جديد')}</span></div><small style="color:var(--mut)">${new Date(o.t).toLocaleString('ar-SA')} · ${esc(o.cname||'عميل')} · ${esc(o.pay||'')}</small><div style="margin-top:6px">${o.items.map(i=>`<div>${esc(fmtItemName(i.name,i.opt))} × ${i.q} = ${m(i.q*i.price)}</div>`).join('')}</div><div style="margin-top:6px"><b>الإجمالي: ${m(o.total)}</b></div></div>`).join(''):'<p style="color:var(--mut)">لا توجد طلبات مسجلة بعد.</p>'}`}
+  const rawQ=String(ui.trackQuery||'').trim();
+  const q=rawQ.toLowerCase();
+  const qNo=q.replace(/^#/, '');
+  const qDigits=q.replace(/\D/g,'');
+  let list=[];
+  if(q){
+    list=S.orders.slice().reverse().filter(o=>{
+      const noStr=String(o.no??'').trim().toLowerCase();
+      const phDigits=String(o.cphone||'').replace(/\D/g,'');
+      const matchNo=qNo&&(noStr===qNo);
+      const matchPh=qDigits&&(phDigits===qDigits||phDigits.endsWith(qDigits)||qDigits.endsWith(phDigits));
+      return matchNo||matchPh;
+    });
+  }else if(myOrderIds.length){
+    list=S.orders.slice().reverse().filter(o=>myOrderIds.includes(String(o.id)));
+  }
+  return `<div class="row" style="margin-bottom:8px"><h2 class="sp">طلباتي ومتابعة الحالة</h2><button class="btn o s" data-a="backShop">← العودة للمتجر</button></div>
+  <div class="card" style="margin-bottom:10px;border-color:var(--gold);background:rgba(201,169,89,0.07)">
+    <b style="color:var(--gold);font-size:14px">🔎 متابعة طلباتك برقم الجوال أو رقم الطلب</b>
+    <div style="font-size:13px;color:var(--mut);margin-top:2px">تُحفظ طلباتك على جهازك تلقائياً بعد إرسالها، ويمكنك أيضاً البحث برقم الجوال أو رقم الطلب لمتابعة حالتها فقط.</div>
+    <div class="row" style="margin-top:8px;gap:6px">
+      <input id="track_q" placeholder="أدخل رقم الجوال أو رقم الطلب (مثال: 05... أو 12)" value="${esc(ui.trackQuery||'')}" onkeydown="if(event.key==='Enter'){event.preventDefault();trackOrderLookup()}" style="flex:1">
+      <button type="button" class="btn g s" onclick="trackOrderLookup()">بحث</button>
+      ${ui.trackQuery?`<button type="button" class="btn o s" onclick="ui.trackQuery='';render()">طلباتي</button>`:''}
+    </div>
+  </div>
+  ${list.length?list.map(o=>`<div class="card" style="margin-bottom:10px">
+    <div class="row"><b class="sp">طلب #${o.no}</b>${orderStatusBadge(o.status)}</div>
+    <small style="color:var(--mut)">${new Date(o.t).toLocaleString('ar-SA')} · ${esc(o.cname||'عميل')}${o.cphone?' · '+esc(o.cphone):''} · ${esc(o.pay||'')}</small>
+    ${o.cnote?`<div style="margin-top:4px;font-size:13px;color:var(--gold)">العنوان/ملاحظات: ${esc(o.cnote)}</div>`:''}
+    <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--line)">${o.items.map(i=>`<div>• ${esc(fmtItemName(i.name,i.opt))} × ${i.q} = ${m(i.q*i.price)}</div>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><b class="sp" style="color:var(--gold);font-size:17px">الإجمالي: ${m(o.total)}</b></div>
+  </div>`).join(''):`<div class="card"><p style="color:var(--mut);margin:0">${q?'لا توجد طلبات مطابقة لرقم الجوال أو رقم الطلب المدخل.':'لا توجد طلبات مسجلة على هذا الجهاز بعد. أدخل رقم جوالك أو رقم الطلب بالأعلى لمتابعة طلبك.'}</p></div>`}`;
+}
 
 // ---------- Admin Login & Views ----------
 function loginView(){return `<div class="login"><div class="box"><img src="icon-192.png" alt="شعار مداد الجوهرة" onerror="this.onerror=null;this.src=GOLD"><h2 style="color:#e3c46f;margin-top:14px">دخول إدارة ${esc(S.set.name)}</h2>
@@ -716,7 +839,8 @@ ${o?`<div class="card" style="margin-bottom:10px"><div class="row"><h3 class="sp
 <p style="color:var(--mut);font-size:13px;margin:4px 0 8px">تصفير بيانات الانطلاق يعتمد على <b>كلمة مرور حساب المالك</b> (نفس كلمة مرور الدخول للإدارة)، ويمكنك تغييرها من قسم «كلمة المرور» بالأعلى.</p>
 <div class="grid" style="margin-top:10px"><button class="btn" data-a="bak">تنزيل نسخة</button><button class="btn o" data-a="res">استعادة نسخة</button></div>
 <button class="btn o" style="width:100%;margin-top:10px;font-size:13px;opacity:.85" data-a="resetLaunch">🔒 تصفير بيانات الانطلاق (بكلمة مرور المالك)</button></div>
-<div class="card" style="margin-top:10px"><div class="row"><h3 class="sp">أكواد الخصم للعملاء (${(S.coupons||[]).length})</h3><button type="button" class="btn g s" data-a="openCouponsModal">إدارة الأكواد</button></div><small style="color:var(--mut);display:block;margin-top:4px">أنشئ أكواد خصم مخصصة (نسبة % أو مبلغ بالريال) ليدخلها العميل في السلة.</small></div>`:''}
+<div class="card" style="margin-top:10px"><div class="row"><h3 class="sp">أكواد الخصم للعملاء (${(S.coupons||[]).length})</h3><button type="button" class="btn g s" data-a="openCouponsModal">إدارة الأكواد</button></div><small style="color:var(--mut);display:block;margin-top:4px">أنشئ أكواد خصم مخصصة (نسبة % أو مبلغ بالريال) ليدخلها العميل في السلة.</small></div>
+<div class="card" style="margin-top:10px"><div class="row"><h3 class="sp">تعليقات العملاء على المنتجات (${(S.reviews||[]).length})</h3><button type="button" class="btn g s" data-a="openReviewsModal">إدارة التعليقات</button></div><small style="color:var(--mut);display:block;margin-top:4px">تحكم في إظهار تعليقات العملاء للآخرين أو إخفائها أو حذفها.</small></div>`:''}
 <button class="btn d" style="width:100%;margin-top:14px;margin-bottom:24px" data-a="out">تسجيل الخروج</button><div style="height:85px"></div>`}
 
 function ssocial(){
@@ -1028,18 +1152,55 @@ out(){me=null;ui.v='shop';try{sessionStorage.removeItem('tsr_me')}catch(e){}rend
 cat(e){ui.cat=e.dataset.c;render()},
 newcat(){modal(`<h3>تصنيف جديد</h3><input id="nc" placeholder="اسم التصنيف"><div class="row" style="margin-top:12px"><button class="btn g sp" data-a="ncs">إضافة</button><button class="btn o" data-a="close">إلغاء</button></div>`)},
 ncs(){const v=$('#nc').value.trim();if(!v)return toast('اكتب اسم التصنيف','e');if(!S.cats.includes(v))S.cats.push(v);save();close();render()},
-showDetail(id,promptPick){const p=P(id);if(!p)return;const pid=esc(String(p.id));const opts=prodOpts(p);const firstOpt=opts[0]||'';const avail=opts.length?getOptAvail(p,firstOpt):(+p.qty||0);const stockTxt=opts.length?(avail>0?`${esc(firstOpt)}: ${avail} متوفر`:`${esc(firstOpt)}: نفدت الكمية`):((+p.qty||0)>0?`${p.qty} متوفر`:'نفدت الكمية');const optsBox=opts.length?`<div style="margin:10px 0;padding:10px;border:1px solid var(--gold);border-radius:10px;background:var(--soft)"><label style="margin:0 0 6px;color:var(--gold);font-weight:700">${promptPick?'حدّد المقاس أو اللون المناسب أولاً:':'اختر المقاس أو اللون:'}</label><div class="chips" data-opt-group data-pid="${pid}" data-selected-opt="${esc(firstOpt)}">${opts.map((o,idx)=>{const oAv=getOptAvail(p,o);return `<button type="button" class="chip ${idx===0?'on':''}" data-opt="${esc(o)}" onclick="pickOptBtn(this)" style="${oAv<=0?'opacity:.55;text-decoration:line-through':''}">${esc(o)}</button>`;}).join('')}</div></div>`:'';const canAdd=opts.length?avail>0:(+p.qty||0)>0;const qtyBox=canAdd?`<div data-detail-qty-wrap class="row" style="margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)"><span class="sp" style="font-weight:700">الكمية المطلوبة:</span><button type="button" class="btn o s" onclick="stepDetailQty(-1,'${pid}')">−</button><b data-detail-qty style="min-width:28px;text-align:center;font-size:17px">1</b><button type="button" class="btn o s" onclick="stepDetailQty(1,'${pid}')">+</button></div>`:'';modal(`<h3>${esc(p.name)}</h3>${p.img?`<img src="${p.img}" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:var(--soft);margin:8px 0">`:''}<p style="color:var(--mut)">${esc(p.cat||'')}</p><p>${esc(p.desc||'منتج أصيل من متجر مداد الجوهرة.')}</p>${optsBox}${qtyBox}<p>${(+p.oldPrice||0)>(+p.price||0)?`<small style="color:var(--mut);text-decoration:line-through;margin-inline-end:6px;font-size:15px">${m(p.oldPrice)}</small>`:``}<b style="color:var(--gold);font-size:20px">${m(p.price)}</b> · <span data-opt-stock class="badge ${avail>0?'':'low'}">${stockTxt}</span></p><div class="grid" style="margin-top:12px">${opts.length||(+p.qty||0)>0?`<button type="button" data-opt-add class="${avail>0?'btn g':'btn o'}" style="grid-column:span 2" ${avail>0?'':'disabled'} onclick="addToCart('${pid}',event)">${avail>0?'أضف للسلة':'نفدت الكمية'}</button>`:''}<button type="button" class="btn o" onclick="inquireWa('${pid}',event)">استفسار واتساب</button><button type="button" class="btn o" data-a="close">إغلاق</button></div>`)},
+showDetail(id,promptPick){
+  const p=P(id);if(!p)return;
+  ui._detailPid=p.id;
+  const pid=esc(String(p.id));
+  const opts=prodOpts(p);
+  const firstOpt=opts[0]||'';
+  const avail=opts.length?getOptAvail(p,firstOpt):(+p.qty||0);
+  const stockTxt=opts.length?(avail>0?(esc(firstOpt)+': '+avail+' متوفر'):(esc(firstOpt)+': نفدت الكمية')):((+p.qty||0)>0?(p.qty+' متوفر'):'نفدت الكمية');
+  const optsBox=opts.length
+    ?'<div style="margin:10px 0;padding:10px;border:1px solid var(--gold);border-radius:10px;background:var(--soft)"><label style="margin:0 0 6px;color:var(--gold);font-weight:700">'+(promptPick?'حدّد المقاس أو اللون المناسب أولاً:':'اختر المقاس أو اللون:')+'</label><div class="chips" data-opt-group data-pid="'+pid+'" data-selected-opt="'+esc(firstOpt)+'">'+opts.map((o,idx)=>{const oAv=getOptAvail(p,o);return '<button type="button" class="chip '+(idx===0?'on':'')+'" data-opt="'+esc(o)+'" onclick="pickOptBtn(this)" style="'+(oAv<=0?'opacity:.55;text-decoration:line-through':'')+'">'+esc(o)+'</button>';}).join('')+'</div></div>'
+    :'';
+  const canAdd=opts.length?avail>0:(+p.qty||0)>0;
+  const qtyBox=canAdd
+    ?'<div data-detail-qty-wrap class="row" style="margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)"><span class="sp" style="font-weight:700">الكمية المطلوبة:</span><button type="button" class="btn o s" onclick="stepDetailQty(-1,ui._detailPid)">−</button><b data-detail-qty style="min-width:28px;text-align:center;font-size:17px">1</b><button type="button" class="btn o s" onclick="stepDetailQty(1,ui._detailPid)">+</button></div>'
+    :'';
+  const imgHtml=p.img?'<img src="'+p.img+'" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;background:var(--soft);margin:8px 0">':'';
+  const oldPriceHtml=((+p.oldPrice||0)>(+p.price||0))?'<small style="color:var(--mut);text-decoration:line-through;margin-inline-end:6px;font-size:15px">'+m(p.oldPrice)+'</small>':'';
+  const addBtnHtml=(opts.length||(+p.qty||0)>0)?'<button type="button" data-opt-add class="'+(avail>0?'btn g':'btn o')+'" style="grid-column:span 2" '+(avail>0?'':'disabled')+' onclick="addToCart(ui._detailPid,event)">'+(avail>0?'أضف للسلة':'نفدت الكمية')+'</button>':'';
+  modal('<h3>'+esc(p.name)+'</h3>'+imgHtml+'<p style="color:var(--mut)">'+esc(p.cat||'')+'</p><p>'+esc(p.desc||'منتج أصيل من متجر مداد الجوهرة.')+'</p>'+optsBox+qtyBox+'<p>'+oldPriceHtml+'<b style="color:var(--gold);font-size:20px">'+m(p.price)+'</b> · <span data-opt-stock class="badge '+(avail>0?'':'low')+'">'+stockTxt+'</span></p><div class="grid" style="margin-top:12px">'+addBtnHtml+'<button type="button" class="btn o" onclick="inquireWa(ui._detailPid,event)">استفسار واتساب</button><button type="button" class="btn o" data-a="close">إغلاق</button></div>'+prodReviewsHtml(p.id));
+},
 buildOrderSummary(t){
 const lines=ui.cart.map(c=>{const p=P(c.id);return p?`• ${fmtItemName(p.name,c.opt)} × ${c.q} = ${m(c.q*p.price)}`:''}).filter(Boolean).join('\n');
 const compTxt=(S.set.showShippingCompany!==false&&(ui.shippingCompany||'').trim())?` - شركة: ${(ui.shippingCompany||'').trim()}`:'';
 const delivTxt=ui.deliveryMode==='outside'?`خارج ${S.set.localCity||'المنطقة'} (شحن ${m(t.ship)}${compTxt})`:'الاستلام من الموقع';
 return `طلب جديد من متجر ${S.set.name}\nالعميل: ${ui.cname||'غير محدد'}\nالجوال: ${ui.cphone||'غير محدد'}\nالاستلام: ${delivTxt}\nالدفع: ${ui.pay}\n${ui.cnote?'ملاحظات: '+ui.cnote+'\n':''}------------------\n${lines}\n------------------\n${t.ship>0?'قيمة الشحن: '+m(t.ship)+'\n':''}الإجمالي: ${m(t.total)}${S.books?.length?`\n🎁 تتوفر كراسات خط مجانية PDF داخل المتجر (${S.books.length} كراسة)`:''}`;
 },
+deductOrderStock(ord){
+  if(!ord||ord.stockDeducted)return;
+  (ord.items||[]).forEach(i=>{
+    const p=P(i.id);
+    if(!p)return;
+    const q=Math.max(0,+i.q||0);
+    if(!q)return;
+    if(hasOptStock(p)&&i.opt&&p.optQty[i.opt]!==undefined){
+      p.optQty[i.opt]=Math.max(0,(+p.optQty[i.opt]||0)-q);
+      syncTotalQty(p);
+    }else{
+      p.qty=Math.max(0,(+p.qty||0)-q);
+    }
+    move(p.id,'out',q,`طلب #${ord.no}`+(i.opt?` (${i.opt})`:''));
+  });
+  ord.stockDeducted=true;
+},
 saveOrderRecord(t,status){
 const no=S.seq++;
 if(ui.appliedCoupon&&Array.isArray(S.coupons)){const cp=S.coupons.find(x=>String(x.code||'').toUpperCase()===String(ui.appliedCoupon).toUpperCase());if(cp)cp.used=(+cp.used||0)+1;}
-const ord={id:uid(),no,t:Date.now(),cname:ui.cname.trim()||'عميل',cphone:ui.cphone.trim(),cnote:ui.cnote.trim(),pay:ui.pay,receiptName:ui.pay==='تحويل بنكي'?(ui.receiptName||'إيصال'):'',receiptData:ui.pay==='تحويل بنكي'?(ui.receiptData||''):'',status,coupon:ui.appliedCoupon||'',items:ui.cart.map(c=>{const p=P(c.id);return{id:p.id,name:p.name,opt:c.opt||'',q:c.q,price:p.price,cost:p.cost}}),sub:t.sub,disc:t.d,tax:t.tax,total:t.total};
-S.orders.push(ord);save();return ord;
+const ord={id:uid(),no,t:Date.now(),cname:ui.cname.trim()||'عميل',cphone:ui.cphone.trim(),cnote:ui.cnote.trim(),pay:ui.pay,receiptName:ui.pay==='تحويل بنكي'?(ui.receiptName||'إيصال'):'',receiptData:ui.pay==='تحويل بنكي'?(ui.receiptData||''):'',status,coupon:ui.appliedCoupon||'',items:ui.cart.map(c=>{const p=P(c.id);return{id:p.id,name:p.name,opt:c.opt||'',q:c.q,price:p.price,cost:p.cost}}),sub:t.sub,disc:t.d,tax:t.tax,total:t.total,stockDeducted:false};
+A.deductOrderStock(ord);
+S.orders.push(ord);if(!myOrderIds.includes(String(ord.id))){myOrderIds.push(String(ord.id));saveMyOrders();}save();return ord;
 },
 pickReceipt(){
   const inp=$('#receipt_up');if(!inp)return;
@@ -1067,13 +1228,75 @@ canSubmitShopOrder(){
   if(ui.pay==='تحويل بنكي'&&!ui.receiptData)return false;
   return true;
 },
-ensureShopOrderReady(){
-  if(!ui.cart.length){toast('السلة فارغة','e');return false;}
+validateOrderFields(){
+  const nm=(ui.cname||'').trim();
+  const ph=(ui.cphone||'').trim();
+  const ad=(ui.cnote||'').trim();
+  ui.reqErr={name:!nm,phone:!ph,note:!ad};
+  const missing=[];
+  if(!nm)missing.push('الاسم الكامل');
+  if(!ph)missing.push('رقم الجوال');
+  if(!ad)missing.push('العنوان / ملاحظات التوصيل');
+  const needReceipt=isReceiptRequired()&&!ui.receiptData;
+  if(missing.length||needReceipt){
+    render();
+    const firstId=!nm?'#c_name':(!ph?'#c_phone':(!ad?'#c_note':'#receipt_box'));
+    setTimeout(()=>{
+      const el=$(firstId);
+      if(el){el.scrollIntoView({behavior:'smooth',block:'center'});if(el.focus)el.focus();}
+    },40);
+    if(missing.length&&needReceipt)toast('تعبئة الخانات ضرورية وإرفاق إيصال التحويل مطلوب: '+missing.join('، '),'e');
+    else if(missing.length)toast('تعبئة الخانات ضرورية: '+missing.join('، '),'e');
+    else toast('يرجى إرفاق إيصال التحويل البنكي قبل إرسال الطلب','e');
+    return false;
+  }
   return true;
 },
-placeOrderWa(){if(!A.ensureShopOrderReady())return;const t=cartTot();const txt=A.buildOrderSummary(t)+(ui.pay==='تحويل بنكي'?`
-📎 تم إرفاق إيصال التحويل (${ui.receiptName||'إيصال'}) داخل الطلب`:'');A.saveOrderRecord(t,'مرسل للواتساب');ui.cart=[];ui.receiptData='';ui.receiptName='';ui.shippingCompany='';ui.customShippingFee='';ui.appliedCoupon='';ui.couponCode='';ui.disc=0;render();openWa(txt);toast('تم تجهيز الطلب وفتح واتساب')},
-placeOrderDb(){if(!A.ensureShopOrderReady())return;const t=cartTot();const ord=A.saveOrderRecord(t,'جديد');ui.cart=[];ui.receiptData='';ui.receiptName='';ui.appliedCoupon='';ui.couponCode='';ui.disc=0;render();toast('تم تسجيل الطلب رقم #'+ord.no)},
+ensureShopOrderReady(){
+  if(!ui.cart.length){toast('السلة فارغة','e');return false;}
+  return A.validateOrderFields();
+},
+placeOrderWa(){
+  if(!A.ensureShopOrderReady())return;
+  const t=cartTot();
+  const txt=A.buildOrderSummary(t)+(ui.pay==='تحويل بنكي'?`
+📎 تم إرفاق إيصال التحويل (${ui.receiptName||'إيصال'}) داخل الطلب`:'');
+  const ord=A.saveOrderRecord(t,'مرسل للواتساب');
+  ui.lastWaOrderNo=ord.no;
+  ui.reqErr=null;
+  ui.cart=[];ui.receiptData='';ui.receiptName='';ui.shippingCompany='';ui.customShippingFee='';ui.appliedCoupon='';ui.couponCode='';ui.disc=0;
+  ui.v='sorders';
+  render();
+  scrollTo(0,0);
+  openWa(txt);
+  toast('تم حفظ الطلب #'+ord.no+' وجرد المخزون تلقائياً، وتم نقلك إلى «طلباتي»');
+},
+placeOrderDb(){
+  if(!ui.cart.length){
+    if(ui.lastWaOrderNo){
+      if(isReceiptRequired()&&!ui.receiptData){
+        const el=$('#receipt_box');
+        if(el)el.scrollIntoView({behavior:'smooth',block:'center'});
+        toast('يرجى إرفاق إيصال التحويل البنكي قبل إرسال الطلب','e');
+        return;
+      }
+      toast('تم حفظ الطلب #'+ui.lastWaOrderNo+' وجرد المخزون تلقائياً عند الإرسال للواتساب');
+      ui.v='sorders';render();scrollTo(0,0);
+      return;
+    }
+    return toast('السلة فارغة — أضف منتجات أولاً','e');
+  }
+  if(!A.validateOrderFields())return;
+  const t=cartTot();
+  const ord=A.saveOrderRecord(t,'جديد');
+  ui.lastWaOrderNo=null;
+  ui.reqErr=null;
+  ui.cart=[];ui.receiptData='';ui.receiptName='';ui.appliedCoupon='';ui.couponCode='';ui.disc=0;
+  ui.v='sorders';
+  render();
+  scrollTo(0,0);
+  toast('تم تسجيل الطلب رقم #'+ord.no+' وتحديث الجرد، وتم نقلك إلى «طلباتي»');
+},
 orderSeen(e){const o=S.orders.find(x=>String(x.id)===String(e.dataset.id));if(o){o.seen=true;if(o.status==='جديد')o.status='قيد التجهيز';save();render();toast('تم تحديث حالة الطلب')}},
 markAllOrdersSeen(){S.orders.forEach(o=>{o.seen=true;if(o.status==='جديد')o.status='قيد التجهيز';});save();render();toast('تم تحديد جميع الطلبات كمقروءة')},
 orderDone(e){const o=S.orders.find(x=>String(x.id)===String(e.dataset.id));if(o){o.seen=true;o.status='مكتمل';save();render();toast('تم اعتماد الطلب كمكتمل')}},
@@ -1645,6 +1868,14 @@ async confirmResetLaunch(){
   ui.disc=0;
   save();close();render();toast('تم تصفير البيانات التجريبية، المتجر جاهز للانطلاق');
 },
+openReviewsModal(){
+  if(me?.role!=='owner')return toast('إدارة التعليقات متاحة للمالك','e');
+  S.reviews=S.reviews||[];
+  modal(`<h3>إدارة تعليقات المنتجات (${S.reviews.length})</h3>
+    <p style="color:var(--mut);font-size:13px">اختر «إظهار» ليراه الزوار على صفحة المنتج، أو «إخفاء» لإخفائه دون حذفه.</p>
+    <div id="rev_modal_rows">${renderReviewsListHtml()}</div>
+    <div class="row" style="margin-top:12px"><button type="button" class="btn o sp" data-a="close">إغلاق</button></div>`);
+},
 openCouponsModal(){
   if(me?.role!=='owner')return toast('إدارة الأكواد متاحة للمالك','e');
   S.coupons=S.coupons||[];
@@ -1678,9 +1909,9 @@ function dl(t,n,ty){const a=document.createElement('a');a.href=URL.createObjectU
 document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(el&&typeof A[el.dataset.a]==='function'){if(el.tagName==='A')e.preventDefault();A[el.dataset.a](el)}});
 document.addEventListener('input',e=>{const k=e.target.dataset.in;if(k){ui.q=e.target.value;if(k==='sq_shop'){$('#res').className='sgrid '+layoutClass();$('#res').innerHTML=filt().map(shopProdCard).join('')||'<p style="color:var(--mut);grid-column:1/-1">لا توجد منتجات مطابقة حالياً.</p>';}else if(ui.v==='products'&&me?.role==='owner'){$('#res').className='sgrid '+adminLayoutClass();$('#res').innerHTML=filt().map(prodRow).join('')||'<p style="color:var(--mut);grid-column:1/-1">لا توجد منتجات.</p>';}else if(k==='bq'){$('#res').innerHTML=(S.books||[]).filter(b=>!ui.q||(b.title+' '+(b.script||'')+' '+(b.desc||'')).toLowerCase().includes(ui.q.toLowerCase())).map(b=>`<div class="pcard" onclick="A.openBook('${esc(String(b.id))}')"><div class="pcard-media">${b.cover?`<img src="${b.cover}" alt="${esc(b.title)}">`:`<span class="pcard-ph" style="font-size:28px">📖</span>`}</div><div class="pcard-body"><div class="pcard-title">${esc(b.title)}</div><div class="pcard-cat">${esc(b.script||'خط عربي')}</div><div class="pcard-meta"><span class="badge" style="color:var(--ok);border-color:var(--ok)">مجاني PDF</span><small style="color:var(--mut)">${+b.downloads||0} تحميل</small></div></div><div class="pcard-acts" style="grid-template-columns:1fr" onclick="event.stopPropagation()"><button type="button" class="btn g s" data-a="dlBook" data-id="${esc(String(b.id))}">تحميل / فتح PDF</button></div></div>`).join('')||'<p style="color:var(--mut);grid-column:1/-1">لا توجد كراسات مطابقة.</p>';}
 else if(k==='bq_adm'){$('#res').innerHTML=(S.books||[]).filter(b=>!ui.q||(b.title+' '+(b.script||'')+' '+(b.desc||'')).toLowerCase().includes(ui.q.toLowerCase())).map(b=>`<div class="item" data-a="bedit" data-id="${esc(String(b.id))}">${b.cover?`<img class="th" src="${b.cover}" alt="">`:`<div class="th">📖</div>`}<div class="sp"><b>${esc(b.title)}</b><br><small style="color:var(--mut)">${esc(b.script||'خط عربي')} · ${b.pdfUrl?'رابط خارجي':'ملف PDF مرفوع'} · ${+b.downloads||0} تحميل</small></div><button type="button" class="btn o s" data-a="dlBook" data-id="${esc(String(b.id))}" onclick="event.stopPropagation()">معاينة</button></div>`).join('')||'<p style="color:var(--mut)">لا توجد كراسات مطابقة.</p>';}
-else $('#res').innerHTML=k==='sq'?sellRes():ui.v==='stock'?stockRes():filt().map(prodRow).join('')||'<p style="color:var(--mut)">لا توجد منتجات.</p>';return}const ch=e.target.dataset.ch;if(ch)ui[ch]=e.target.value});
+else $('#res').innerHTML=k==='sq'?sellRes():ui.v==='stock'?stockRes():filt().map(prodRow).join('')||'<p style="color:var(--mut)">لا توجد منتجات.</p>';return}const ch=e.target.dataset.ch;if(ch){ui[ch]=e.target.value;if(ui.reqErr&&['cname','cphone','cnote'].includes(ch)&&String(e.target.value||'').trim()){const map={cname:['name','#err_c_name'],cphone:['phone','#err_c_phone'],cnote:['note','#err_c_note']};const[rk,eid]=map[ch];ui.reqErr[rk]=false;e.target.style.border='';e.target.style.background='';const em=$(eid);if(em)em.style.display='none';}}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.in==='sq'){const v=e.target.value.trim(),p=S.products.find(x=>x.code&&x.code===v&&x.qty>0);if(p){addToCart(p.id);ui.q='';render()}}});
-document.addEventListener('change',e=>{const k=e.target.dataset.ch;if(!k)return;ui[k]=e.target.value;if(['range','from','to','pay','deliveryMode'].includes(k)){if(k!=='pay'&&k!=='deliveryMode')ui.receiptData='';render()}});
+document.addEventListener('change',e=>{const k=e.target.dataset.ch;if(!k)return;ui[k]=e.target.value;if(k==='deliveryMode'&&ui.deliveryMode==='outside'){ui.pay='تحويل بنكي';}if(['range','from','to','pay','deliveryMode'].includes(k)){if(k!=='pay'&&k!=='deliveryMode')ui.receiptData='';render()}});
 render();
 (function(){
   const sp=$('#splash');
@@ -1725,7 +1956,7 @@ onSnapshot(storeRef, (snap) => {
         const prevMaxNo = S.orders.reduce((mx, o) => Math.max(mx, +o.no || 0), 0);
         const nextOrders = remote.orders || S.orders || [];
         const newest = nextOrders.filter(o => (+o.no || 0) > prevMaxNo);
-        S = { ...S, ...remote, orders: nextOrders, books: remote.books || S.books || [] };
+        S = { ...S, ...remote, orders: nextOrders, books: remote.books || S.books || [], reviews: remote.reviews || S.reviews || [] };
         localStorage.setItem('tsr_db', JSON.stringify(S));
         const activeEl=document.activeElement;
         const typingInField=activeEl&&(activeEl.tagName==='INPUT'||activeEl.tagName==='TEXTAREA')&&activeEl.value.trim().length>0;
